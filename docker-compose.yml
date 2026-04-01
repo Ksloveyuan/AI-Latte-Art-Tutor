@@ -1,0 +1,95 @@
+services:
+  # LiveKit Agent Service
+  agent:
+    build:
+      context: ./backend/agent
+      dockerfile: Dockerfile.dev
+      args:
+        BUILDKIT_INLINE_CACHE: 1
+    container_name: ai-tutor-agent
+    volumes:
+      - ./backend/agent/src:/app/src
+      - agent-node-modules:/app/node_modules
+      - agent-cache:/root/.cache  # Persist downloaded model files
+    env_file:
+      - ./backend/.env.local
+    environment:
+      - MAX_CONCURRENT_JOBS=10
+    networks:
+      - ai-tutor-network
+    restart: unless-stopped
+    # Agent connects to LiveKit Cloud, no port exposure needed
+    healthcheck:
+      test: ["CMD", "pnpm", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s  # 3 minutes (first start downloads models, then cached)
+
+  # Token Server Service
+  token-server:
+    build:
+      context: ./backend/server
+      dockerfile: Dockerfile.dev
+      args:
+        BUILDKIT_INLINE_CACHE: 1
+    container_name: ai-tutor-token-server
+    volumes:
+      - ./backend/server/src:/app/src
+      - server-node-modules:/app/node_modules
+    env_file:
+      - ./backend/.env.local
+    environment:
+      - PORT=3000
+      - NODE_ENV=development
+      - CORS_ORIGIN=http://localhost:5173
+      - SESSION_TIMEOUT_MS=1800000
+    networks:
+      - ai-tutor-network
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 120s  # 2 minutes (waits for LiveKit connectivity)
+
+  # Vue3 Frontend Service
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+      args:
+        BUILDKIT_INLINE_CACHE: 1
+    container_name: ai-tutor-frontend
+    volumes:
+      - ./frontend/src:/app/src
+      - ./frontend/public:/app/public
+      - frontend-node-modules:/app/node_modules
+    environment:
+      - VITE_API_URL=http://localhost:3000
+    networks:
+      - ai-tutor-network
+    ports:
+      - "5173:5173"
+    depends_on:
+      token-server:
+        condition: service_healthy
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+
+networks:
+  ai-tutor-network:
+    driver: bridge
+    name: ai-tutor-network
+
+volumes:
+  # Named volumes for node_modules (performance optimization)
+  agent-node-modules:
+  server-node-modules:
+  frontend-node-modules:
+  # Cache volume for LiveKit model files (downloaded at first startup)
+  agent-cache:

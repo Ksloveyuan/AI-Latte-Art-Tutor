@@ -1,0 +1,108 @@
+# Production-like Docker Compose for local testing
+# Tests multi-replica scaling behavior
+# For actual production, use Kubernetes (see SCALING.md)
+
+services:
+  # Agent Service - Multiple Replicas
+  # Scale: 1 agent = 10 concurrent sessions
+  agent:
+    build:
+      context: ./backend/agent
+      dockerfile: Dockerfile  # Production build (not .dev)
+      args:
+        BUILDKIT_INLINE_CACHE: 1
+    deploy:
+      replicas: 3  # 30 concurrent sessions
+      resources:
+        limits:
+          cpus: '2'
+          memory: 4G
+        reservations:
+          cpus: '1'
+          memory: 2G
+    env_file:
+      - ./backend/.env.local
+    environment:
+      - MAX_CONCURRENT_JOBS=10
+      - NODE_ENV=production
+    networks:
+      - ai-tutor-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pnpm", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+
+  # Token Server - Load Balanced
+  token-server:
+    build:
+      context: ./backend/server
+      dockerfile: Dockerfile  # Production build
+      args:
+        BUILDKIT_INLINE_CACHE: 1
+    deploy:
+      replicas: 2  # Load balanced for redundancy
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 256M
+    env_file:
+      - ./backend/.env.local
+    environment:
+      - PORT=3000
+      - NODE_ENV=production
+      - CORS_ORIGIN=http://localhost:8080
+    networks:
+      - ai-tutor-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 90s
+
+  # Load Balancer for Token Server
+  # In production, use cloud LB (ALB, Cloud Load Balancing)
+  nginx:
+    image: nginx:alpine
+    ports:
+      - "3000:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    networks:
+      - ai-tutor-network
+    depends_on:
+      - token-server
+    restart: unless-stopped
+
+  # Frontend - Production Build
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile  # Production nginx build
+      args:
+        BUILDKIT_INLINE_CACHE: 1
+        VITE_API_URL: http://localhost:3000
+    ports:
+      - "8080:80"
+    networks:
+      - ai-tutor-network
+    depends_on:
+      - nginx
+    restart: unless-stopped
+
+networks:
+  ai-tutor-network:
+    driver: bridge
+    name: ai-tutor-network-prod
+
+volumes:
+  # Production uses named volumes for cache persistence
+  agent-cache:
+    name: ai-tutor-prod-agent-cache
