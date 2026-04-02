@@ -13,7 +13,14 @@
       "Bash(pnpm install:*)",
       "Bash(docker start:*)",
       "Bash(docker-compose restart:*)",
-      "Bash(docker-compose exec:*)"
+      "Bash(docker-compose exec:*)",
+      "Bash(make stop:*)",
+      "Bash(make build:*)",
+      "Bash(make dev-detached:*)",
+      "Bash(docker-compose ps:*)",
+      "Bash(curl -s http://localhost:5173)",
+      "Bash(pnpm list:*)",
+      "WebFetch(domain:docs.livekit.io)"
     ]
   }
 }
