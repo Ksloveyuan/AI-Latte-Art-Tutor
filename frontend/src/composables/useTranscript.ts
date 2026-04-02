@@ -21,6 +21,8 @@ export function useTranscript(
   roomName: Ref<string | null> | ComputedRef<string | null>
 ) {
   const messages = ref<TranscriptMessage[]>([]);
+  const previousRoomName = ref<string | null>(null);
+  let dataReceivedHandler: ((payload: Uint8Array, participant: any, kind: any) => void) | null = null;
 
   /**
    * Load transcript from localStorage
@@ -102,50 +104,56 @@ export function useTranscript(
   function setupTranscriptionListeners(roomInstance: Room) {
     console.log('Setting up transcription listeners');
 
-    // Listen for transcription data messages
-    roomInstance.on(
-      RoomEvent.DataReceived,
-      (payload: Uint8Array, participant, kind) => {
-        console.log('Data received:', {
-          kind,
-          participantIdentity: participant?.identity,
-          payloadSize: payload.length
-        });
+    // Remove old listener if it exists to prevent duplicates
+    if (dataReceivedHandler) {
+      roomInstance.off(RoomEvent.DataReceived, dataReceivedHandler);
+      dataReceivedHandler = null;
+    }
 
-        if (kind === DataPacket_Kind.RELIABLE) {
+    // Create new handler
+    dataReceivedHandler = (payload: Uint8Array, participant, kind) => {
+      console.log('Data received:', {
+        kind,
+        participantIdentity: participant?.identity,
+        payloadSize: payload.length
+      });
+
+      if (kind === DataPacket_Kind.RELIABLE) {
+        try {
+          const text = new TextDecoder().decode(payload);
+          console.log('Decoded data:', text);
+
           try {
-            const text = new TextDecoder().decode(payload);
-            console.log('Decoded data:', text);
+            const data = JSON.parse(text);
+            console.log('Parsed JSON data:', data);
 
-            try {
-              const data = JSON.parse(text);
-              console.log('Parsed JSON data:', data);
-
-              // Check if this is a transcription message
-              if (data.type === 'transcription' || data.text) {
-                const role = participant?.identity.includes('agent')
-                  ? 'agent'
-                  : 'user';
-                const messageText = data.text || data.message || text;
-                console.log(`Adding ${role} message:`, messageText);
-                addMessage(role, messageText);
-              }
-            } catch (jsonError) {
-              // Not JSON, treat as plain text
-              if (text && text.trim().length > 0) {
-                const role = participant?.identity.includes('agent')
-                  ? 'agent'
-                  : 'user';
-                console.log(`Adding ${role} message (plain text):`, text);
-                addMessage(role, text);
-              }
+            // Check if this is a transcription message
+            if (data.type === 'transcription' && data.role && data.text) {
+              // Use the role from the JSON payload (sent by agent)
+              const role = data.role === 'agent' ? 'agent' : 'user';
+              const messageText = data.text;
+              console.log(`Adding ${role} message:`, messageText);
+              addMessage(role, messageText);
             }
-          } catch (decodeError) {
-            console.error('Failed to decode data message:', decodeError);
+          } catch (jsonError) {
+            // Not JSON, treat as plain text
+            if (text && text.trim().length > 0) {
+              // Fallback: detect role from participant identity
+              const role = participant?.identity.includes('agent')
+                ? 'agent'
+                : 'user';
+              console.log(`Adding ${role} message (plain text):`, text);
+              addMessage(role, text);
+            }
           }
+        } catch (decodeError) {
+          console.error('Failed to decode data message:', decodeError);
         }
       }
-    );
+    };
+
+    // Listen for transcription data messages
+    roomInstance.on(RoomEvent.DataReceived, dataReceivedHandler);
 
     // Listen for transcriptions via track metadata
     roomInstance.on(RoomEvent.TrackSubscribed, (track, publication, participant) => {
@@ -172,7 +180,22 @@ export function useTranscript(
     [room, roomName],
     ([newRoom, newRoomName]) => {
       if (newRoom && newRoomName) {
-        loadFromStorage();
+        // Check if this is a new session or resuming the same session
+        const isNewSession = previousRoomName.value && previousRoomName.value !== newRoomName;
+        const isResumingSession = previousRoomName.value === newRoomName;
+
+        if (isNewSession) {
+          // Starting a new session with different room - clear old messages
+          console.log(`New session detected (${previousRoomName.value} -> ${newRoomName}), clearing transcript`);
+          messages.value = [];
+        } else if (!previousRoomName.value) {
+          // First time connecting - try to load from storage (resume case)
+          console.log(`First connection to room ${newRoomName}, checking for stored transcript`);
+          loadFromStorage();
+        }
+        // If resuming the same session, messages are already in memory, no need to reload
+
+        previousRoomName.value = newRoomName;
         setupTranscriptionListeners(newRoom);
       }
     },

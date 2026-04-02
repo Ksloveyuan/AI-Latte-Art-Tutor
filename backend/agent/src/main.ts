@@ -77,6 +77,62 @@ export default defineAgent({
     // Connect to the room
     await ctx.connect();
 
+    // Set up transcription listeners to send conversation to frontend
+    // Listen for user speech transcriptions (final transcripts only)
+    session.on('user_input_transcribed', (ev) => {
+      if (ev.isFinal && ev.transcript.trim()) {
+        const message = {
+          type: 'transcription',
+          role: 'user',
+          text: ev.transcript,
+          timestamp: new Date().toISOString(),
+        };
+        ctx.room.localParticipant.publishData(
+          Buffer.from(JSON.stringify(message)),
+          { reliable: true }
+        );
+        console.log(`User said: ${ev.transcript}`);
+      }
+    });
+
+    // Track sent messages to avoid duplicates
+    const sentMessages = new Set<string>();
+
+    // Listen for agent speech creation and use internal callback to get items as they're added
+    session.on('speech_created', (ev) => {
+      const speechHandle = ev.speechHandle;
+
+      // Use internal callback to listen for items being added
+      (speechHandle as any)._addItemAddedCallback((item: any) => {
+        if (item.type === 'message' && item.role === 'assistant') {
+          // Extract text from content array
+          const textParts: string[] = [];
+          for (const content of item.content) {
+            if (typeof content === 'string') {
+              textParts.push(content);
+            }
+          }
+          const text = textParts.join(' ').trim();
+
+          // Send to frontend if we haven't sent this message before
+          if (text && !sentMessages.has(text)) {
+            sentMessages.add(text);
+            const message = {
+              type: 'transcription',
+              role: 'agent',
+              text,
+              timestamp: new Date().toISOString(),
+            };
+            ctx.room.localParticipant.publishData(
+              Buffer.from(JSON.stringify(message)),
+              { reliable: true }
+            );
+            console.log(`Agent said: ${text}`);
+          }
+        }
+      });
+    });
+
     // Generate initial greeting
     const greetingHandle = session.generateReply({
       instructions:

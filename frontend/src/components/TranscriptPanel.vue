@@ -152,7 +152,7 @@ watch(
 }
 
 .message-user .message-bubble {
-  @apply bg-primary-600 text-white;
+  @apply bg-blue-500 text-white;
 }
 
 .message-role {
@@ -164,7 +164,7 @@ watch(
 }
 
 .message-user .message-role {
-  @apply text-primary-100;
+  @apply text-blue-100;
 }
 
 .message-text {
