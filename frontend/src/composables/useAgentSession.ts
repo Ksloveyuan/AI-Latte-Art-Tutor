@@ -155,12 +155,15 @@ export function useAgentSession() {
 
   /**
    * Resume a previously stored session
+   * Note: This reconnects to the same room. The conversation will continue
+   * if the agent is still active, or a new agent will be dispatched.
    */
   async function resumeSession() {
     if (!state.value.canResume || !state.value.roomName) {
       throw new Error('No session available to resume');
     }
 
+    console.log('Resuming session:', state.value.roomName);
     await startSession(state.value.roomName);
   }
 
@@ -228,9 +231,17 @@ export function useAgentSession() {
 
   /**
    * Cleanup on component unmount
+   * Note: We don't call endSession() here to allow session resumption
+   * The session will timeout naturally after SESSION_TIMEOUT_MS
+   * or when the user explicitly clicks "End Session"
    */
   onUnmounted(() => {
-    endSession();
+    // Disconnect from room but preserve localStorage for resumption
+    if (room.value) {
+      room.value.disconnect();
+      room.value = null;
+    }
+    clearSessionTimeout();
   });
 
   return {
